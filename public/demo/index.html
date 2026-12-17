@@ -246,19 +246,48 @@ src="https://www.facebook.com/tr?id=1635665296708980&ev=PageView&noscript=1"
   }
   function clear(el){ el.className = "err"; }
 
+  /* ---------- diagnostic (only with ?diag=1 in the URL) ----------
+     Prints what actually left this device and what Jotform said back, so a
+     failure that only happens on one phone can be read instead of guessed at.
+     Real visitors never see this. */
+  var DIAG = /[?&]diag=1/.test(location.search);
+  function dlog(line){
+    if(!DIAG) return;
+    try{
+      var box = document.getElementById("diagBox");
+      if(!box){
+        box = document.createElement("pre");
+        box.id = "diagBox";
+        box.style.cssText = "margin:18px 0 0;padding:12px;background:#111;color:#0f0;font:11px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;border-radius:8px;max-height:60vh;overflow:auto";
+        document.querySelector(".stage").appendChild(box);
+      }
+      box.textContent += line + "\n";
+    }catch(e){}
+  }
+  /* Every character, so an invisible one from autofill is visible here. */
+  function showChars(v){
+    return String(v).split("").map(function(c){
+      var n = c.charCodeAt(0);
+      return (n < 32 || n > 126) ? "<U+" + n.toString(16).toUpperCase() + ">" : c;
+    }).join("");
+  }
+
   function send(formId, fields){
     var fd = new FormData();
     fd.append("formID", formId);
     fd.append("simple_spc", formId + "-" + formId);
     Object.keys(fields).forEach(function(k){ fd.append(k, fields[k]); });
+    dlog("--> POST form " + formId);
+    if(DIAG) Object.keys(fields).forEach(function(k){ dlog("    " + k + " = [" + showChars(fields[k]) + "]"); });
     return fetch(POST + formId + "/", { method:"POST", body:fd }).then(function(r){
       return r.text().then(function(t){
+        var clean = t.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/g," ")
+                     .replace(/\s+/g," ").trim();
+        dlog("<-- " + r.status + " : " + clean.slice(0,220));
         /* Jotform answers 200 even when it doesn't keep the entry, so only
            its saved-confirmation text counts as success. */
         if(r.ok && /submission has been received/i.test(t)) return true;
-        var msg = t.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/g," ")
-                   .replace(/\s+/g," ").trim().slice(0,160);
-        throw new Error("Jotform " + r.status + ": " + (msg || "empty reply"));
+        throw new Error("Jotform " + r.status + ": " + (clean.slice(0,160) || "empty reply"));
       });
     });
   }
@@ -336,7 +365,11 @@ src="https://www.facebook.com/tr?id=1635665296708980&ev=PageView&noscript=1"
     clear($("e2"));
     var digits = $("phone").value.replace(/\D/g,"");
     if(digits.length !== 10) return fail($("e2"), "That mobile number needs 10 digits.", $("phone"));
-    S.phone = $("phone").value;
+    /* Rebuild from the digits rather than trusting the field's raw text: an
+       autofilled value is never cleaned by the mask, which only runs on input. */
+    S.phone = maskPhone($("phone").value);
+    dlog("phone field raw = [" + showChars($("phone").value) + "]");
+    dlog("phone sent      = [" + showChars(S.phone) + "]");
 
     var btn = this;
     btn.disabled = true; btn.textContent = "Sending\u2026";
@@ -362,6 +395,7 @@ src="https://www.facebook.com/tr?id=1635665296708980&ev=PageView&noscript=1"
         show("s4");
       }, 2000);
     }).catch(function(err){
+      dlog("!!! " + String(err && err.message || err));
       btn.disabled = false; btn.textContent = S.temp > LIMIT ? "Text me the alert" : "Log it";
       track("demo_submit_failed", { reason:String(err && err.message || err) });
       fail($("e2"), "That didn't go through. Try again, or text (501) 441-2114. [" + String(err && err.message || err) + "]");
