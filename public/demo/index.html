@@ -251,8 +251,12 @@ src="https://www.facebook.com/tr?id=1635665296708980&ev=PageView&noscript=1"
      failure that only happens on one phone can be read instead of guessed at.
      Real visitors never see this. */
   var DIAG = /[?&]diag=1/.test(location.search);
-  function dlog(line){
-    if(!DIAG) return;
+  var DBUF = [];
+  /* The log is always collected but only drawn on demand: with ?diag=1, or
+     automatically the moment a submission fails. A failure is exactly when
+     someone needs to see what left the device, and nobody should have to
+     remember a special URL to get it. */
+  function renderDiag(){
     try{
       var box = document.getElementById("diagBox");
       if(!box){
@@ -261,8 +265,12 @@ src="https://www.facebook.com/tr?id=1635665296708980&ev=PageView&noscript=1"
         box.style.cssText = "margin:18px 0 0;padding:12px;background:#111;color:#0f0;font:11px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;border-radius:8px;max-height:60vh;overflow:auto";
         document.querySelector(".stage").appendChild(box);
       }
-      box.textContent += line + "\n";
+      box.textContent = DBUF.join("\n") + "\n";
     }catch(e){}
+  }
+  function dlog(line){
+    DBUF.push(line);
+    if(DIAG) renderDiag();
   }
   /* Every character, so an invisible one from autofill is visible here. */
   function showChars(v){
@@ -278,7 +286,7 @@ src="https://www.facebook.com/tr?id=1635665296708980&ev=PageView&noscript=1"
     fd.append("simple_spc", formId + "-" + formId);
     Object.keys(fields).forEach(function(k){ fd.append(k, fields[k]); });
     dlog("--> POST form " + formId);
-    if(DIAG) Object.keys(fields).forEach(function(k){ dlog("    " + k + " = [" + showChars(fields[k]) + "]"); });
+    Object.keys(fields).forEach(function(k){ dlog("    " + k + " = [" + showChars(fields[k]) + "]"); });
     return fetch(POST + formId + "/", { method:"POST", body:fd }).then(function(r){
       return r.text().then(function(t){
         var clean = t.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/g," ")
@@ -396,6 +404,7 @@ src="https://www.facebook.com/tr?id=1635665296708980&ev=PageView&noscript=1"
       }, 2000);
     }).catch(function(err){
       dlog("!!! " + String(err && err.message || err));
+      renderDiag();
       btn.disabled = false; btn.textContent = S.temp > LIMIT ? "Text me the alert" : "Log it";
       track("demo_submit_failed", { reason:String(err && err.message || err) });
       fail($("e2"), "That didn't go through. Try again, or text (501) 441-2114. [" + String(err && err.message || err) + "]");
