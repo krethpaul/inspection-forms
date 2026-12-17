@@ -214,7 +214,7 @@ src="https://www.facebook.com/tr?id=1635665296708980&ev=PageView&noscript=1"
   /* ---------- backend endpoints ---------- */
   var FORM_A = "262795248075064";   /* 60-Second Demo - Step 1 Alert v2 — triggers Zap 382736591 for SMS alert */
   var FORM_T = "262828121534051";   /* 60-Second Demo - Step 1 Temps — silent drop-off log, NO Zap attached */
-  var POST   = "https://submit.jotform.com/submit/";
+  var RELAY  = "/.netlify/functions/jotform-relay";
   var LIMIT  = 40;                  /* over-temp threshold, degrees F   */
 
   /* One id per page load, so repeated tries from the same visit can be
@@ -246,56 +246,21 @@ src="https://www.facebook.com/tr?id=1635665296708980&ev=PageView&noscript=1"
   }
   function clear(el){ el.className = "err"; }
 
-  /* ---------- diagnostic (only with ?diag=1 in the URL) ----------
-     Prints what actually left this device and what Jotform said back, so a
-     failure that only happens on one phone can be read instead of guessed at.
-     Real visitors never see this. */
-  var DIAG = /[?&]diag=1/.test(location.search);
-  var DBUF = [];
-  /* The log is always collected but only drawn on demand: with ?diag=1, or
-     automatically the moment a submission fails. A failure is exactly when
-     someone needs to see what left the device, and nobody should have to
-     remember a special URL to get it. */
-  function renderDiag(){
-    try{
-      var box = document.getElementById("diagBox");
-      if(!box){
-        box = document.createElement("pre");
-        box.id = "diagBox";
-        box.style.cssText = "margin:18px 0 0;padding:12px;background:#111;color:#0f0;font:11px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;word-break:break-all;border-radius:8px;max-height:60vh;overflow:auto";
-        document.querySelector(".stage").appendChild(box);
-      }
-      box.textContent = DBUF.join("\n") + "\n";
-    }catch(e){}
-  }
-  function dlog(line){
-    DBUF.push(line);
-    if(DIAG) renderDiag();
-  }
-  /* Every character, so an invisible one from autofill is visible here. */
-  function showChars(v){
-    return String(v).split("").map(function(c){
-      var n = c.charCodeAt(0);
-      return (n < 32 || n > 126) ? "<U+" + n.toString(16).toUpperCase() + ">" : c;
-    }).join("");
-  }
-
+  /* Submissions go through our own Netlify function rather than straight to
+     Jotform. Jotform refuses posts arriving from iCloud Private Relay, which
+     Safari on iPhone uses by default — it answered "Please Complete Submit
+     Form" even for a form of ours with no required fields. Posting server-side
+     means Jotform sees Netlify's address, so a visitor's privacy settings no
+     longer decide whether their submission is kept. */
   function send(formId, fields){
-    var fd = new FormData();
-    fd.append("formID", formId);
-    fd.append("simple_spc", formId + "-" + formId);
-    Object.keys(fields).forEach(function(k){ fd.append(k, fields[k]); });
-    dlog("--> POST form " + formId);
-    Object.keys(fields).forEach(function(k){ dlog("    " + k + " = [" + showChars(fields[k]) + "]"); });
-    return fetch(POST + formId + "/", { method:"POST", body:fd }).then(function(r){
-      return r.text().then(function(t){
-        var clean = t.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>|<[^>]+>/g," ")
-                     .replace(/\s+/g," ").trim();
-        dlog("<-- " + r.status + " : " + clean.slice(0,220));
-        /* Jotform answers 200 even when it doesn't keep the entry, so only
-           its saved-confirmation text counts as success. */
-        if(r.ok && /submission has been received/i.test(t)) return true;
-        throw new Error("Jotform " + r.status + ": " + (clean.slice(0,160) || "empty reply"));
+    return fetch(RELAY, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ formId: formId, fields: fields })
+    }).then(function(r){
+      return r.json().catch(function(){ return null; }).then(function(j){
+        if(r.ok && j && j.ok) return true;
+        throw new Error((j && j.error) || ("Relay " + r.status));
       });
     });
   }
@@ -376,8 +341,6 @@ src="https://www.facebook.com/tr?id=1635665296708980&ev=PageView&noscript=1"
     /* Rebuild from the digits rather than trusting the field's raw text: an
        autofilled value is never cleaned by the mask, which only runs on input. */
     S.phone = maskPhone($("phone").value);
-    dlog("phone field raw = [" + showChars($("phone").value) + "]");
-    dlog("phone sent      = [" + showChars(S.phone) + "]");
 
     var btn = this;
     btn.disabled = true; btn.textContent = "Sending\u2026";
@@ -403,8 +366,6 @@ src="https://www.facebook.com/tr?id=1635665296708980&ev=PageView&noscript=1"
         show("s4");
       }, 2000);
     }).catch(function(err){
-      dlog("!!! " + String(err && err.message || err));
-      renderDiag();
       btn.disabled = false; btn.textContent = S.temp > LIMIT ? "Text me the alert" : "Log it";
       track("demo_submit_failed", { reason:String(err && err.message || err) });
       fail($("e2"), "That didn't go through. Try again, or text (501) 441-2114. [" + String(err && err.message || err) + "]");
